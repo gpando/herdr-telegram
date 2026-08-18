@@ -1,31 +1,164 @@
+
 # Herdr Telegram Notifier
 
-A lightweight [Herdr](https://github.com/herdrapp/herdr) local plugin that sends Telegram notifications when an OpenCode agent changes state.
+A lightweight [Herdr](https://herdr.dev/) plugin that sends Telegram notifications when an [OpenCode](https://opencode.ai/) agent changes state.
 
-The plugin is implemented in Go and is designed to run as a Herdr local workflow plugin on macOS.
+The plugin is written in Go and supports **macOS and Linux**.
 
 ## Features
 
-- Detects OpenCode agent status changes through Herdr events.
-- Sends Telegram notifications when an OpenCode agent finishes.
-- Sends Telegram notifications when an OpenCode agent becomes blocked.
-- Reports:
-  - Project
-  - Workspace
-  - Agent
-  - Execution duration
-  - Latest assistant response
-- Retrieves the latest OpenCode response without exposing MCP, tool calls, reasoning, context or other UI metadata.
-- Resolves the OpenCode session using the Herdr pane working directory.
-- Selects the most recently updated OpenCode session for that directory.
-- Uses `opencode export` to retrieve the session contents.
-- Writes `opencode export` output to a temporary file to avoid stdout pipe truncation issues.
-- Uses Herdr's plugin state directory for lightweight pane state tracking.
-- Uses Telegram's HTML parse mode for reliable message formatting.
+- Detects OpenCode agent status changes through Herdr.
+- Sends Telegram notifications when an agent:
+  - finishes (`done`)
+  - becomes blocked (`blocked`)
+- Includes:
+  - project
+  - workspace
+  - agent
+  - execution duration
+  - latest assistant response
+- Retrieves only the latest assistant text from the OpenCode session.
+- Excludes MCP activity, tool calls, tool results, reasoning and other OpenCode metadata.
+- Resolves the OpenCode session from the Herdr pane working directory.
+- Selects the most recently updated session for that directory.
+- Uses `opencode export` to retrieve the session.
+- Writes the export directly to a temporary file to avoid stdout pipe truncation.
+- Stores lightweight pane state using Herdr's plugin state directory.
+- Uses Telegram HTML formatting.
+- Has no external Go dependencies.
+
+## Requirements
+
+### Runtime
+
+- Herdr `0.8.0` or newer
+- OpenCode CLI
+- A Telegram bot
+- A Telegram chat ID
+- macOS or Linux
+
+### Build
+
+Go `1.22+` is required when installing or building the plugin from source.
+
+The plugin itself uses only the Go standard library.
+
+## Installation
+
+The recommended installation method is Herdr's GitHub plugin installer:
+
+```bash
+herdr plugin install gpando/herdr-telegram
+````
+
+Herdr will:
+
+1. Clone the repository.
+2. Read `herdr-plugin.toml`.
+3. Build the Go plugin.
+4. Install and enable the plugin.
+
+Verify the installation:
+
+```bash
+herdr plugin list
+```
+
+You should see:
+
+```text
+gpando.telegram-notifier (Telegram Notifier) enabled
+```
+
+## Configuration
+
+Find the plugin configuration directory using Herdr:
+
+```bash
+herdr plugin config-dir gpando.telegram-notifier
+```
+
+Create `telegram.json` in that directory:
+
+```json
+{
+  "telegram_token": "YOUR_TELEGRAM_BOT_TOKEN",
+  "telegram_chat_id": "YOUR_TELEGRAM_CHAT_ID",
+  "include_last_message": true,
+  "max_message_length": 1800,
+  "session_search_limit": 100
+}
+```
+
+Protect the configuration file:
+
+```bash
+chmod 600 "$(herdr plugin config-dir gpando.telegram-notifier)/telegram.json"
+```
+
+### Configuration options
+
+| Option                 | Description                                    |  Default |
+| ---------------------- | ---------------------------------------------- | -------: |
+| `telegram_token`       | Telegram Bot API token                         | required |
+| `telegram_chat_id`     | Destination Telegram chat ID                   | required |
+| `include_last_message` | Include the latest OpenCode assistant response |   `true` |
+| `max_message_length`   | Maximum response length                        |   `1800` |
+| `session_search_limit` | Number of OpenCode sessions inspected          |    `100` |
+
+## Telegram Bot
+
+Create a Telegram bot using BotFather and obtain its bot token.
+
+The bot token is a credential and must not be committed to Git. Keep it only in the local `telegram.json` configuration.
+
+If a bot token is accidentally committed, revoke/regenerate it immediately.
+
+## Plugin Manifest
+
+The repository contains a platform-independent Herdr manifest:
+
+```toml
+id = "gpando.telegram-notifier"
+name = "Telegram Notifier"
+version = "0.1.0"
+description = "Send Herdr OpenCode agent status changes to Telegram"
+min_herdr_version = "0.8.0"
+platforms = ["linux", "macos"]
+
+[[build]]
+command = ["go", "build", "-o", "herdr-telegram", "."]
+```
+
+The Go binary is built natively on the machine where the plugin is installed.
+
+No platform-specific binary needs to be committed to the repository.
+
+## Development
+
+Clone the repository:
+
+```bash
+git clone https://github.com/gpando/herdr-telegram.git
+cd herdr-telegram
+```
+
+Link it locally into Herdr:
+
+```bash
+herdr plugin link .
+```
+
+After changing the Go source:
+
+```bash
+gofmt -w main.go
+go build -o herdr-telegram .
+```
+
+The plugin is invoked by Herdr for each event; it does not run as a persistent daemon.
 
 ## Architecture
-
-The plugin is intentionally simple:
 
 ```text
 OpenCode
@@ -44,168 +177,26 @@ herdr-telegram
     │
     ├── opencode session list
     │       │
-    │       └── latest session for cwd
+    │       └── latest session for project directory
     │
     ├── opencode export
     │       │
     │       └── temporary JSON file
     │
-    ├── last assistant text
+    ├── last assistant message
     │
     ▼
 Telegram Bot API
     │
     ▼
-iPhone / Telegram
+Telegram client
 ```
 
-## Requirements
+## OpenCode Session Resolution
 
-- macOS
-- [Herdr](https://github.com/herdrapp/herdr) 0.8.0 or newer
-- [OpenCode](https://opencode.ai/)
-- Go 1.22+ recommended
-- A Telegram bot
-- A Telegram chat ID
+The plugin does not rely on Herdr's native agent session information.
 
-The plugin currently targets macOS because it relies on the local Herdr plugin environment and the local OpenCode CLI.
-
-## Installation
-
-Clone the repository into a local directory used for Herdr plugins:
-
-```bash
-git clone <YOUR_REPOSITORY_URL> ~/.local/bin/herdr-telegram
-cd ~/.local/bin/herdr-telegram
-```
-
-Build the plugin:
-
-Linux AMD64:
-```bash
-GOOS=linux GOARCH=amd64 go build -o herdr-telegram .
-```
-
-Apple ARM64:
-```bash
-GOOS=linux GOARCH=arm64 go build -o herdr-telegram .
-```
-
-Make sure the executable is available:
-
-```bash
-chmod +x herdr-telegram
-```
-
-Link it into Herdr:
-
-```bash
-herdr plugin link ~/.local/bin/herdr-telegram
-```
-
-Then verify:
-
-```bash
-herdr plugin list
-```
-
-You should see something similar to:
-
-```text
-local.telegram-notifier (Telegram Notifier) enabled
-```
-
-## Configuration
-
-Herdr provides the plugin configuration directory through:
-
-```text
-HERDR_PLUGIN_CONFIG_DIR
-```
-
-Create:
-
-```text
-~/.config/herdr/plugins/config/local.telegram-notifier/telegram.json
-```
-
-Example:
-
-```json
-{
-  "telegram_token": "YOUR_TELEGRAM_BOT_TOKEN",
-  "telegram_chat_id": "YOUR_TELEGRAM_CHAT_ID",
-  "include_last_message": true,
-  "max_message_length": 1800,
-  "session_search_limit": 100
-}
-```
-
-Protect the configuration file:
-
-```bash
-chmod 600 \
-  ~/.config/herdr/plugins/config/local.telegram-notifier/telegram.json
-```
-
-### Configuration options
-
-| Option | Description | Default |
-|---|---|---:|
-| `telegram_token` | Telegram Bot API token | required |
-| `telegram_chat_id` | Destination Telegram chat | required |
-| `include_last_message` | Include the latest OpenCode assistant response | `true` |
-| `max_message_length` | Maximum response length sent to Telegram | `1800` |
-| `session_search_limit` | Number of OpenCode sessions inspected | `100` |
-
-## Telegram Bot
-
-Create a Telegram bot using BotFather and obtain its bot token.
-
-The token should never be committed to Git.
-
-Do not put real credentials in:
-
-- `README.md`
-- `herdr-plugin.toml`
-- source code
-- shell scripts
-- Git history
-
-The recommended approach is to keep the credentials in the local `telegram.json` configuration file and add that file to `.gitignore`.
-
-Example:
-
-```gitignore
-telegram.json
-```
-
-If the configuration directory is outside the repository, no additional ignore rule is necessary.
-
-## Herdr Plugin Manifest
-
-The repository expects a Herdr plugin manifest similar to:
-
-```toml
-id = "local.telegram-notifier"
-name = "Telegram Notifier"
-version = "0.1.0"
-description = "Send Herdr agent status changes to Telegram"
-min_herdr_version = "0.8.0"
-platforms = ["macos"]
-
-[[events]]
-on = "pane.agent_status_changed"
-command = ["./herdr-telegram"]
-```
-
-The exact manifest syntax should match the Herdr version being used.
-
-## How session resolution works
-
-The plugin does not try to obtain an OpenCode session ID from Herdr's native agent information.
-
-Instead, it uses:
+It reads:
 
 ```text
 HERDR_PLUGIN_CONTEXT_JSON
@@ -219,49 +210,41 @@ and specifically:
 }
 ```
 
-It then executes:
+The plugin then runs:
 
 ```bash
 cd /path/to/project
 opencode session list -n 100 --format json
 ```
 
-The returned sessions are filtered using an exact directory match:
+Sessions are filtered using an exact directory match:
 
 ```text
 session.directory == focused_pane_cwd
 ```
 
-Among those sessions, the one with the highest `updated` timestamp is selected.
-
-For example:
-
-```text
-ses_ff09fecbeffen7Q3lRKMHwedTj
-Greeting exchange
-/Users/gonzalo/desarrollo/opencode-projects/hello
-```
+The session with the newest `updated` timestamp is selected.
 
 This avoids relying on:
 
-- session titles
-- pane titles
-- OpenCode native agent session IDs
-- global session ordering
+* session titles
+* pane titles
+* native Herdr agent session IDs
+* global session ordering
 
-## Retrieving the latest response
+## Retrieving the Latest Assistant Response
 
-Once the session is identified, the plugin executes:
+After resolving the session, the plugin executes:
 
 ```bash
 opencode export <session-id>
 ```
 
-The output is written directly to a temporary file rather than being captured through a stdout pipe.
+The export is written directly to a temporary file.
 
 This is intentional.
 
-Capturing a large `opencode export` directly through a Go stdout pipe can result in truncated output. A truncated JSON document produces errors such as:
+Capturing a large `opencode export` through a stdout pipe can result in truncated output and errors such as:
 
 ```text
 unexpected end of JSON input
@@ -270,45 +253,47 @@ unexpected end of JSON input
 The plugin therefore uses:
 
 ```text
-OpenCode
-    │
-    └── stdout → temporary file
-                       │
-                       ▼
-                  os.ReadFile()
-                       │
-                       ▼
-                  json.Unmarshal()
+opencode export
+      │
+      └── stdout → temporary file
+                         │
+                         ▼
+                    os.ReadFile()
+                         │
+                         ▼
+                    JSON parsing
 ```
 
-After parsing the export, the plugin searches the messages backwards and selects the last:
+Once parsed, the plugin searches the messages backwards and selects the last message where:
 
 ```text
 role == "assistant"
 ```
 
-It then extracts only:
+Only parts where:
 
 ```text
-parts[].type == "text"
+type == "text"
 ```
 
-This intentionally excludes OpenCode internal information such as:
+are included.
 
-- MCP activity
-- tool calls
-- tool results
-- reasoning
-- model information
-- context statistics
-- token usage
-- UI metadata
+This deliberately excludes:
 
-The resulting text is what gets sent as `Latest response`.
+* MCP activity
+* tool calls
+* tool results
+* reasoning
+* token information
+* model information
+* context statistics
+* other UI metadata
 
-## Notification format
+The resulting text is sent as the `Latest response` section of the Telegram notification.
 
-A successful execution produces a notification similar to:
+## Notification Format
+
+A completed execution produces a notification similar to:
 
 ```text
 ✅ OpenCode finished
@@ -331,244 +316,206 @@ A blocked agent produces:
 Project: hello
 Workspace: Uno
 Agent: opencode
-Duration: ...
 
 Latest response:
 
 The agent's latest assistant response...
 ```
 
-## State tracking
+## State Tracking
 
-Herdr exposes:
+Herdr provides:
 
 ```text
 HERDR_PLUGIN_STATE_DIR
 ```
 
-The plugin stores a small JSON state file there:
+The plugin stores:
 
 ```text
 $HERDR_PLUGIN_STATE_DIR/state.json
 ```
 
-The state is used to track pane status and execution start time.
+The state tracks the last known status and the start time of `working` events.
 
-This allows the plugin to calculate:
+This allows the plugin to calculate the current:
 
 ```text
 working → done
 ```
 
-duration.
+interval.
 
-The state directory is created with restrictive permissions.
+## Plugin Logs
 
-## Development
-
-Format:
-
-```bash
-gofmt -w main.go
-```
-
-Build:
-
-```bash
-go build -o herdr-telegram .
-```
-
-Run:
-
-```bash
-./herdr-telegram
-```
-
-The binary expects Herdr's plugin environment variables.
-
-Useful variables include:
-
-```text
-HERDR_PLUGIN_EVENT_JSON
-HERDR_PLUGIN_CONTEXT_JSON
-HERDR_PLUGIN_CONFIG_DIR
-HERDR_PLUGIN_STATE_DIR
-HERDR_PLUGIN_ID
-HERDR_PLUGIN_ROOT
-HERDR_BIN_PATH
-HERDR_SOCKET_PATH
-```
-
-## Manual testing
-
-A plugin event can be simulated by setting the environment variables that Herdr normally provides.
-
-Example:
-
-```bash
-export HERDR_PLUGIN_CONFIG_DIR="$HOME/.config/herdr/plugins/config/local.telegram-notifier"
-
-export HERDR_PLUGIN_STATE_DIR="$HOME/.local/state/herdr/plugins/local.telegram-notifier"
-
-export HERDR_PLUGIN_EVENT_JSON='{
-  "event": "pane_agent_status_changed",
-  "data": {
-    "type": "pane_agent_status_changed",
-    "pane_id": "w1:p2",
-    "workspace_id": "w1",
-    "agent_status": "done",
-    "agent": "opencode"
-  }
-}'
-
-export HERDR_PLUGIN_CONTEXT_JSON='{
-  "workspace_id": "w1",
-  "workspace_label": "Uno",
-  "workspace_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "tab_id": "w1:t2",
-  "tab_label": "hello",
-  "focused_pane_id": "w1:p2",
-  "focused_pane_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "focused_pane_agent": "opencode",
-  "focused_pane_status": "done"
-}'
-
-./herdr-telegram
-```
-
-The plugin writes diagnostic information to `stderr`.
-
-## Inspecting Herdr plugin logs
-
-Herdr provides plugin execution logs:
+Inspect plugin executions with:
 
 ```bash
 herdr plugin log list \
-  --plugin local.telegram-notifier \
+  --plugin gpando.telegram-notifier \
   --limit 20
 ```
 
-A successful execution should report:
-
-```text
-status: succeeded
-exit_code: 0
-```
-
-Diagnostic output can include information such as:
+Useful diagnostic messages include:
 
 ```text
 herdr-telegram: resolved OpenCode session ses_...
 herdr-telegram: OpenCode export returned ... bytes
 ```
 
-## Troubleshooting
+A successful invocation should report:
 
-### No Telegram notification
-
-Check the plugin logs:
-
-```bash
-herdr plugin log list \
-  --plugin local.telegram-notifier \
-  --limit 20
+```text
+status: succeeded
+exit_code: 0
 ```
 
-Verify:
+## Testing
+
+The repository contains `test.sh` for manually testing the plugin environment.
+
+Run it from an OpenCode project directory:
+
+```bash
+./test.sh
+```
+
+You can also specify the project explicitly:
+
+```bash
+PROJECT_DIR="$HOME/projects/my-project" ./test.sh
+```
+
+The test uses a synthetic Herdr pane ID so that it does not interfere with the state of real panes.
+
+A valid Telegram configuration is required.
+
+## Troubleshooting
+
+### Plugin is not listed
+
+Check:
 
 ```bash
 herdr plugin list
 ```
 
-The plugin should be:
-
-```text
-enabled
-```
-
-Also verify the configuration:
+For local development:
 
 ```bash
-cat ~/.config/herdr/plugins/config/local.telegram-notifier/telegram.json
+herdr plugin unlink gpando.telegram-notifier
+herdr plugin link .
+```
+
+### Telegram notification is not received
+
+Inspect the plugin logs:
+
+```bash
+herdr plugin log list \
+  --plugin gpando.telegram-notifier \
+  --limit 20
+```
+
+Verify the configuration directory:
+
+```bash
+herdr plugin config-dir gpando.telegram-notifier
+```
+
+Then check `telegram.json`.
+
+### OpenCode executable is not found
+
+The plugin requires the `opencode` executable to be available in the environment used by Herdr.
+
+Check:
+
+```bash
+which opencode
+opencode --version
+```
+
+Also verify from the project directory:
+
+```bash
+cd /path/to/project
+opencode session list -n 10 --format json
 ```
 
 ### No OpenCode session found
 
-The plugin resolves sessions using the Herdr pane directory.
+The plugin uses an exact match between:
 
-Check the directory manually:
+```text
+HERDR_PLUGIN_CONTEXT_JSON.focused_pane_cwd
+```
+
+and:
+
+```text
+OpenCode session.directory
+```
+
+Check manually:
 
 ```bash
+cd /path/to/project
 opencode session list -n 100 --format json
 ```
 
-The session should contain a matching:
-
-```json
-"directory": "/path/to/project"
-```
-
-The plugin uses an exact match.
-
 ### `unexpected end of JSON input`
 
-This can indicate that `opencode export` produced truncated stdout.
+This indicates that the exported JSON was truncated.
 
-The plugin avoids this by redirecting the command's stdout directly to a temporary file.
+The plugin avoids the stdout-pipe problem by writing `opencode export` directly to a temporary file before parsing it.
 
-If the problem occurs again, inspect the plugin log:
+Inspect:
 
 ```bash
 herdr plugin log list \
-  --plugin local.telegram-notifier \
-  --limit 10
+  --plugin gpando.telegram-notifier \
+  --limit 20
 ```
-
-### Plugin changes are not visible
-
-The plugin executable is invoked for each Herdr event, so changing the Go binary does not require keeping a long-running process alive.
-
-After modifying the source:
-
-```bash
-gofmt -w main.go
-go build -o herdr-telegram .
-```
-
-No socket listener is required.
 
 ## Security
 
-The Telegram bot token is a credential.
+The Telegram bot token is a credential. Treat it like a password.
 
-Treat it like a password.
+If a token is accidentally committed:
 
-If a bot token is accidentally committed to Git:
-
-1. Revoke/regenerate it immediately through BotFather.
+1. Revoke or regenerate it through BotFather.
 2. Remove it from the repository.
 3. Remove it from Git history if necessary.
-4. Store the replacement token only in local configuration or a secret manager.
+4. Store the replacement only in local configuration or a secret manager.
 
-The plugin only communicates with:
+The plugin communicates with:
 
-- the local OpenCode CLI
-- the local Herdr plugin environment
-- the Telegram Bot API
+* the local Herdr plugin environment
+* the local OpenCode CLI
+* the Telegram Bot API
 
-## Project status
+## Platform Support
 
-This project is currently a small personal/local integration between:
+| Platform | Architecture  | Status    |
+| -------- | ------------- | --------- |
+| macOS    | Apple Silicon | Supported |
+| macOS    | Intel         | Supported |
+| Linux    | x86_64        | Supported |
+| Linux    | ARM64         | Supported |
 
-- Herdr
-- OpenCode
-- Telegram
+The Go build is performed natively by Herdr during plugin installation.
 
-The current implementation is intentionally lightweight and does not introduce a persistent daemon or additional network service.
+## Repository
+
+Source code:
+
+[https://github.com/gpando/herdr-telegram](https://github.com/gpando/herdr-telegram)
 
 ## License
 
-```text
-MIT License
-```
+MIT License.
 
+See [`LICENSE`](LICENSE).
+
+```

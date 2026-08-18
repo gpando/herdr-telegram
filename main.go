@@ -34,18 +34,11 @@ const (
 )
 
 type Config struct {
-	TelegramToken  string `json:"telegram_token"`
-	TelegramChatID string `json:"telegram_chat_id"`
-
-	// Include the latest OpenCode assistant response.
-	IncludeLastMessage bool `json:"include_last_message"`
-
-	// Maximum number of characters included from the latest response.
-	MaxMessageLength int `json:"max_message_length"`
-
-	// Maximum number of OpenCode sessions inspected when resolving
-	// the session associated with the current pane.
-	SessionSearchLimit int `json:"session_search_limit"`
+	TelegramToken      string `json:"telegram_token"`
+	TelegramChatID     string `json:"telegram_chat_id"`
+	IncludeLastMessage bool   `json:"include_last_message"`
+	MaxMessageLength   int    `json:"max_message_length"`
+	SessionSearchLimit int    `json:"session_search_limit"`
 }
 
 type HerdrEvent struct {
@@ -153,7 +146,6 @@ func handleWorking(event HerdrEvent) error {
 
 	paneID := event.Data.PaneID
 
-	// Ignore duplicate working events.
 	if pane, exists := state.Panes[paneID]; exists {
 		if pane.Status == statusWorking {
 			return nil
@@ -176,7 +168,6 @@ func handleDone(event HerdrEvent) error {
 
 	paneID := event.Data.PaneID
 
-	// Ignore duplicate done events.
 	if pane, exists := state.Panes[paneID]; exists {
 		if pane.Status == statusDone {
 			return nil
@@ -191,11 +182,7 @@ func handleDone(event HerdrEvent) error {
 		}
 	}
 
-	return sendNotification(
-		event,
-		state,
-		duration,
-	)
+	return sendNotification(event, state, duration)
 }
 
 func handleBlocked(event HerdrEvent) error {
@@ -206,7 +193,6 @@ func handleBlocked(event HerdrEvent) error {
 
 	paneID := event.Data.PaneID
 
-	// Ignore duplicate blocked events.
 	if pane, exists := state.Panes[paneID]; exists {
 		if pane.Status == statusBlocked {
 			return nil
@@ -221,11 +207,7 @@ func handleBlocked(event HerdrEvent) error {
 		}
 	}
 
-	return sendNotification(
-		event,
-		state,
-		duration,
-	)
+	return sendNotification(event, state, duration)
 }
 
 func sendNotification(
@@ -326,10 +308,7 @@ func loadConfig() (Config, error) {
 		)
 	}
 
-	path := filepath.Join(
-		configDir,
-		"telegram.json",
-	)
+	path := filepath.Join(configDir, "telegram.json")
 
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -401,20 +380,21 @@ func getLastOpenCodeMessage(
 		session.Title,
 	)
 
-	message, err := exportLastAssistantMessage(
+	return exportLastAssistantMessage(
 		session.ID,
 		directory,
 	)
+}
+
+func findOpenCode() (string, error) {
+	path, err := exec.LookPath("opencode")
 	if err != nil {
-		fmt.Fprintf(
-			os.Stderr,
-			"herdr-telegram: failed to export last assistant message: %v\n",
-			err,
+		return "", errors.New(
+			"opencode executable not found in PATH",
 		)
-		return ""
 	}
 
-	return message
+	return path, nil
 }
 
 func resolveOpenCodeSession(
@@ -429,16 +409,16 @@ func resolveOpenCodeSession(
 		)
 	}
 
+	opencodePath, err := findOpenCode()
+	if err != nil {
+		return selected, err
+	}
+
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		commandTimeout,
 	)
 	defer cancel()
-
-	opencodePath, err := findOpenCode()
-	if err != nil {
-		return selected, err
-	}
 
 	cmd := exec.CommandContext(
 		ctx,
@@ -451,15 +431,34 @@ func resolveOpenCodeSession(
 		"json",
 	)
 
-	// Run OpenCode from the same project directory as the Herdr pane.
 	cmd.Dir = directory
 
-	output, err := cmd.Output()
+	/*
+		Do not use cmd.Output() here.
+
+		OpenCode can truncate large JSON output when stdout is
+		connected to a pipe. Write stdout directly to a regular
+		file and read it after the process exits.
+	*/
+	output, stderrOutput, err := runCommandToTempFile(
+		ctx,
+		cmd,
+	)
 
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return selected, errors.New(
 				"opencode session list timed out",
+			)
+		}
+
+		stderrText := strings.TrimSpace(stderrOutput)
+
+		if stderrText != "" {
+			return selected, fmt.Errorf(
+				"opencode session list failed: %w: %s",
+				err,
+				stderrText,
 			)
 		}
 
@@ -469,11 +468,18 @@ func resolveOpenCodeSession(
 		)
 	}
 
+	fmt.Fprintf(
+		os.Stderr,
+		"herdr-telegram: OpenCode session list returned %d bytes\n",
+		len(output),
+	)
+
 	var sessions []OpenCodeSession
 
 	if err := json.Unmarshal(output, &sessions); err != nil {
 		return selected, fmt.Errorf(
-			"parse opencode session list: %w",
+			"parse opencode session list (%d bytes): %w",
+			len(output),
 			err,
 		)
 	}
@@ -481,12 +487,10 @@ func resolveOpenCodeSession(
 	found := false
 
 	for _, session := range sessions {
-		// Require an exact directory match.
 		if session.Directory != directory {
 			continue
 		}
 
-		// Select the most recently updated session.
 		if !found || session.Updated > selected.Updated {
 			selected = session
 			found = true
@@ -506,9 +510,19 @@ func resolveOpenCodeSession(
 func exportLastAssistantMessage(
 	sessionID string,
 	directory string,
-) (string, error) {
+) string {
 	if sessionID == "" {
-		return "", errors.New("sessionID is empty")
+		return ""
+	}
+
+	opencodePath, err := findOpenCode()
+	if err != nil {
+		fmt.Fprintf(
+			os.Stderr,
+			"herdr-telegram: %v\n",
+			err,
+		)
+		return ""
 	}
 
 	ctx, cancel := context.WithTimeout(
@@ -517,39 +531,6 @@ func exportLastAssistantMessage(
 	)
 	defer cancel()
 
-	/*
-		Create the temporary file explicitly.
-
-		OpenCode's export command can truncate stdout when stdout
-		is connected to a pipe. Writing directly to a regular file
-		avoids that problem and allows us to read the complete JSON
-		after the process has terminated.
-	*/
-	tempFile, err := os.CreateTemp(
-		"",
-		"herdr-opencode-export-*.json",
-	)
-	if err != nil {
-		fmt.Fprintf(
-			os.Stderr,
-			"herdr-telegram: failed to create temporary export file: %v\n",
-			err,
-		)
-		return "", err
-	}
-
-	tempPath := tempFile.Name()
-
-	defer func() {
-		_ = tempFile.Close()
-		_ = os.Remove(tempPath)
-	}()
-
-	opencodePath, err := findOpenCode()
-	if err != nil {
-		return "", err
-	}
-
 	cmd := exec.CommandContext(
 		ctx,
 		opencodePath,
@@ -557,27 +538,29 @@ func exportLastAssistantMessage(
 		sessionID,
 	)
 
-	// Run the export from the same project directory.
 	cmd.Dir = directory
 
-	// Write stdout directly to a regular file.
-	cmd.Stdout = tempFile
+	/*
+			OpenCode export can produce more than 64 KiB.
 
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+			Using cmd.Output() may cause stdout to be truncated.
+		The output is therefore written directly to a regular file.
+	*/
+	output, stderrOutput, err := runCommandToTempFile(
+		ctx,
+		cmd,
+	)
 
-	if err := cmd.Run(); err != nil {
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			fmt.Fprintln(
 				os.Stderr,
 				"herdr-telegram: opencode export timed out",
 			)
-			return "", errors.New("opencode export timed out")
+			return ""
 		}
 
-		stderrText := strings.TrimSpace(
-			stderr.String(),
-		)
+		stderrText := strings.TrimSpace(stderrOutput)
 
 		if stderrText != "" {
 			fmt.Fprintf(
@@ -594,32 +577,7 @@ func exportLastAssistantMessage(
 			)
 		}
 
-		return "", err
-	}
-
-	/*
-		Close the file before reading it.
-
-		This guarantees that all data written by the child process
-		is visible to the subsequent ReadFile call.
-	*/
-	if err := tempFile.Close(); err != nil {
-		fmt.Fprintf(
-			os.Stderr,
-			"herdr-telegram: failed to close export file: %v\n",
-			err,
-		)
-		return "", err
-	}
-
-	output, err := os.ReadFile(tempPath)
-	if err != nil {
-		fmt.Fprintf(
-			os.Stderr,
-			"herdr-telegram: failed to read OpenCode export: %v\n",
-			err,
-		)
-		return "", err
+		return ""
 	}
 
 	fmt.Fprintf(
@@ -633,7 +591,7 @@ func exportLastAssistantMessage(
 			os.Stderr,
 			"herdr-telegram: OpenCode export returned empty output",
 		)
-		return "", errors.New("OpenCode export returned empty output")
+		return ""
 	}
 
 	var exported OpenCodeExport
@@ -645,7 +603,7 @@ func exportLastAssistantMessage(
 			len(output),
 			err,
 		)
-		return "", err
+		return ""
 	}
 
 	message := findLastAssistantText(
@@ -657,19 +615,65 @@ func exportLastAssistantMessage(
 			os.Stderr,
 			"herdr-telegram: no assistant text found in OpenCode export",
 		)
-		return "", errors.New("no assistant text found in OpenCode export")
+		return ""
 	}
 
-	return message, nil
+	return message
+}
+
+func runCommandToTempFile(
+	ctx context.Context,
+	cmd *exec.Cmd,
+) ([]byte, string, error) {
+	tempFile, err := os.CreateTemp(
+		"",
+		"herdr-opencode-output-*.json",
+	)
+	if err != nil {
+		return nil, "", fmt.Errorf(
+			"create temporary output file: %w",
+			err,
+		)
+	}
+
+	tempPath := tempFile.Name()
+
+	defer func() {
+		_ = os.Remove(tempPath)
+	}()
+
+	cmd.Stdout = tempFile
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	err = cmd.Run()
+
+	if closeErr := tempFile.Close(); err == nil && closeErr != nil {
+		err = fmt.Errorf(
+			"close temporary output file: %w",
+			closeErr,
+		)
+	}
+
+	if err != nil {
+		return nil, stderr.String(), err
+	}
+
+	output, err := os.ReadFile(tempPath)
+	if err != nil {
+		return nil, stderr.String(), fmt.Errorf(
+			"read temporary output file: %w",
+			err,
+		)
+	}
+
+	return output, stderr.String(), nil
 }
 
 func findLastAssistantText(
 	messages []OpenCodeMessage,
 ) string {
-	/*
-		Search backwards because the last assistant message
-		is the response produced by the most recent agent turn.
-	*/
 	for i := len(messages) - 1; i >= 0; i-- {
 		message := messages[i]
 
@@ -695,13 +699,6 @@ func extractAssistantText(
 	var textParts []string
 
 	for _, part := range parts {
-		/*
-			Only actual text parts are relevant to the Telegram
-			notification.
-
-			This intentionally excludes reasoning, tool calls,
-			tool results, MCP information and other metadata.
-		*/
 		if part.Type != "text" {
 			continue
 		}
@@ -839,12 +836,6 @@ func truncateFromEnd(
 		return text
 	}
 
-	/*
-		Keep the end of the response.
-
-		The end normally contains the actual result, summary
-		or final explanation produced by the assistant.
-	*/
 	return "…" + string(
 		runes[len(runes)-maxLength+1:],
 	)
@@ -1100,15 +1091,4 @@ func getStatePath() (
 		stateDir,
 		"state.json",
 	), nil
-}
-
-func findOpenCode() (string, error) {
-	path, err := exec.LookPath("opencode")
-	if err != nil {
-		return "", errors.New(
-			"opencode executable not found in PATH",
-		)
-	}
-
-	return path, nil
 }
