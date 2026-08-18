@@ -1,0 +1,12 @@
+id = "local.telegram-notifier"
+name = "Telegram Notifier"
+version = "0.3.0"
+min_herdr_version = "0.8.0"
+description = "Send OpenCode agent status changes to Telegram"
+platforms = ["macos"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = [
+    "/Users/gonzalo/.local/bin/herdr-telegram/herdr-telegram"
+]
