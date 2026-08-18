@@ -1,55 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
-PLUGIN_DIR="$HOME/.local/bin/herdr-telegram"
+PLUGIN_DIR="${PLUGIN_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+PROJECT_DIR="${PROJECT_DIR:-$(pwd)}"
 
-export HERDR_PLUGIN_CONFIG_DIR="$HOME/.config/herdr/plugins/config/local.telegram-notifier"
-export HERDR_PLUGIN_STATE_DIR="$HOME/.local/state/herdr/plugins/local.telegram-notifier"
-
-export HERDR_PLUGIN_CONTEXT_JSON='{
-  "workspace_id": "test",
-  "workspace_label": "Test",
-  "workspace_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "tab_id": "test:t1",
-  "tab_label": "hello",
-  "focused_pane_id": "test:p999",
-  "focused_pane_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "focused_pane_agent": "opencode",
-  "focused_pane_status": "working"
-}'
-
-echo "=== WORKING ==="
-
-export HERDR_PLUGIN_EVENT_JSON='{
-  "event": "pane_agent_status_changed",
-  "data": {
-    "type": "pane_agent_status_changed",
-    "pane_id": "test:p999",
-    "workspace_id": "test",
-    "agent_status": "working",
-    "agent": "opencode"
-  }
-}'
-
-"$PLUGIN_DIR/herdr-telegram"
-
-sleep 2
-
-echo
-echo "=== DONE ==="
-
-export HERDR_PLUGIN_CONTEXT_JSON='{
-  "workspace_id": "test",
-  "workspace_label": "Test",
-  "workspace_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "tab_id": "test:t1",
-  "tab_label": "hello",
-  "focused_pane_id": "test:p999",
-  "focused_pane_cwd": "/Users/gonzalo/desarrollo/opencode-projects/hello",
-  "focused_pane_agent": "opencode",
-  "focused_pane_status": "done"
-}'
+export HERDR_PLUGIN_CONFIG_DIR="${HERDR_PLUGIN_CONFIG_DIR:-$HOME/.config/herdr/plugins/config/local.telegram-notifier}"
+export HERDR_PLUGIN_STATE_DIR="${HERDR_PLUGIN_STATE_DIR:-$HOME/.local/state/herdr/plugins/local.telegram-notifier}"
 
 export HERDR_PLUGIN_EVENT_JSON='{
   "event": "pane_agent_status_changed",
@@ -62,7 +19,24 @@ export HERDR_PLUGIN_EVENT_JSON='{
   }
 }'
 
-"$PLUGIN_DIR/herdr-telegram"
+export HERDR_PLUGIN_CONTEXT_JSON=$(cat <<EOF
+{
+  "workspace_id": "test",
+  "workspace_label": "Test",
+  "workspace_cwd": "$PROJECT_DIR",
+  "tab_id": "test:t1",
+  "tab_label": "$(basename "$PROJECT_DIR")",
+  "focused_pane_id": "test:p999",
+  "focused_pane_cwd": "$PROJECT_DIR",
+  "focused_pane_agent": "opencode",
+  "focused_pane_status": "done"
+}
+EOF
+)
 
+echo "Running Herdr Telegram plugin"
+echo "Plugin:  $PLUGIN_DIR"
+echo "Project: $PROJECT_DIR"
 echo
-echo "=== TEST COMPLETE ==="
+
+"$PLUGIN_DIR/herdr-telegram"

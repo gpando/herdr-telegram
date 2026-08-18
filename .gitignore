@@ -1,1 +1,16 @@
+# Build artifacts
 herdr-telegram
+
+# Telegram credentials
+telegram.json
+
+# Go
+*.test
+coverage.out
+
+# macOS
+.DS_Store
+
+# IDEs
+.idea/
+.vscode/

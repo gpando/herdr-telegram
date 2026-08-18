@@ -401,10 +401,20 @@ func getLastOpenCodeMessage(
 		session.Title,
 	)
 
-	return exportLastAssistantMessage(
+	message, err := exportLastAssistantMessage(
 		session.ID,
 		directory,
 	)
+	if err != nil {
+		fmt.Fprintf(
+			os.Stderr,
+			"herdr-telegram: failed to export last assistant message: %v\n",
+			err,
+		)
+		return ""
+	}
+
+	return message
 }
 
 func resolveOpenCodeSession(
@@ -425,9 +435,14 @@ func resolveOpenCodeSession(
 	)
 	defer cancel()
 
+	opencodePath, err := findOpenCode()
+	if err != nil {
+		return selected, err
+	}
+
 	cmd := exec.CommandContext(
 		ctx,
-		"opencode",
+		opencodePath,
 		"session",
 		"list",
 		"-n",
@@ -491,9 +506,9 @@ func resolveOpenCodeSession(
 func exportLastAssistantMessage(
 	sessionID string,
 	directory string,
-) string {
+) (string, error) {
 	if sessionID == "" {
-		return ""
+		return "", errors.New("sessionID is empty")
 	}
 
 	ctx, cancel := context.WithTimeout(
@@ -520,7 +535,7 @@ func exportLastAssistantMessage(
 			"herdr-telegram: failed to create temporary export file: %v\n",
 			err,
 		)
-		return ""
+		return "", err
 	}
 
 	tempPath := tempFile.Name()
@@ -530,9 +545,14 @@ func exportLastAssistantMessage(
 		_ = os.Remove(tempPath)
 	}()
 
+	opencodePath, err := findOpenCode()
+	if err != nil {
+		return "", err
+	}
+
 	cmd := exec.CommandContext(
 		ctx,
-		"opencode",
+		opencodePath,
 		"export",
 		sessionID,
 	)
@@ -552,7 +572,7 @@ func exportLastAssistantMessage(
 				os.Stderr,
 				"herdr-telegram: opencode export timed out",
 			)
-			return ""
+			return "", errors.New("opencode export timed out")
 		}
 
 		stderrText := strings.TrimSpace(
@@ -574,7 +594,7 @@ func exportLastAssistantMessage(
 			)
 		}
 
-		return ""
+		return "", err
 	}
 
 	/*
@@ -589,7 +609,7 @@ func exportLastAssistantMessage(
 			"herdr-telegram: failed to close export file: %v\n",
 			err,
 		)
-		return ""
+		return "", err
 	}
 
 	output, err := os.ReadFile(tempPath)
@@ -599,7 +619,7 @@ func exportLastAssistantMessage(
 			"herdr-telegram: failed to read OpenCode export: %v\n",
 			err,
 		)
-		return ""
+		return "", err
 	}
 
 	fmt.Fprintf(
@@ -613,7 +633,7 @@ func exportLastAssistantMessage(
 			os.Stderr,
 			"herdr-telegram: OpenCode export returned empty output",
 		)
-		return ""
+		return "", errors.New("OpenCode export returned empty output")
 	}
 
 	var exported OpenCodeExport
@@ -625,7 +645,7 @@ func exportLastAssistantMessage(
 			len(output),
 			err,
 		)
-		return ""
+		return "", err
 	}
 
 	message := findLastAssistantText(
@@ -637,10 +657,10 @@ func exportLastAssistantMessage(
 			os.Stderr,
 			"herdr-telegram: no assistant text found in OpenCode export",
 		)
-		return ""
+		return "", errors.New("no assistant text found in OpenCode export")
 	}
 
-	return message
+	return message, nil
 }
 
 func findLastAssistantText(
@@ -1080,4 +1100,15 @@ func getStatePath() (
 		stateDir,
 		"state.json",
 	), nil
+}
+
+func findOpenCode() (string, error) {
+	path, err := exec.LookPath("opencode")
+	if err != nil {
+		return "", errors.New(
+			"opencode executable not found in PATH",
+		)
+	}
+
+	return path, nil
 }

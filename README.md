@@ -81,8 +81,14 @@ cd ~/.local/bin/herdr-telegram
 
 Build the plugin:
 
+Linux AMD64:
 ```bash
-go build -o herdr-telegram .
+GOOS=linux GOARCH=amd64 go build -o herdr-telegram .
+```
+
+Apple ARM64:
+```bash
+GOOS=linux GOARCH=arm64 go build -o herdr-telegram .
 ```
 
 Make sure the executable is available:
