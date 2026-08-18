@@ -1,9 +1,13 @@
 id = "gpando.telegram-notifier"
 name = "Telegram Notifier"
-version = "0.2.0"
+version = "0.2.1"
 description = "Send Herdr OpenCode agent status changes to Telegram"
 min_herdr_version = "0.8.0"
 platforms = ["linux", "macos"]
 
 [[build]]
 command = ["go", "build", "-o", "herdr-telegram", "."]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["./herdr-telegram"]
