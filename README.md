@@ -562,12 +562,7 @@ The current implementation is intentionally lightweight and does not introduce a
 
 ## License
 
-Choose the license appropriate for your repository.
-
-For example:
-
 ```text
 MIT License
 ```
 
-If this repository is intended to remain private/personal, you can omit the license entirely.
