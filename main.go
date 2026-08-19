@@ -23,6 +23,7 @@ const (
 	statusWorking = "working"
 	statusDone    = "done"
 	statusBlocked = "blocked"
+	statusIdle    = "idle"
 
 	agentOpenCode = "opencode"
 
@@ -43,8 +44,7 @@ type Config struct {
 
 type HerdrEvent struct {
 	Event string `json:"event"`
-
-	Data struct {
+	Data  struct {
 		Type        string `json:"type"`
 		PaneID      string `json:"pane_id"`
 		WorkspaceID string `json:"workspace_id"`
@@ -130,6 +130,9 @@ func run() error {
 	case statusDone:
 		return handleDone(event)
 
+	case statusIdle:
+		return handleIdle(event)
+
 	case statusBlocked:
 		return handleBlocked(event)
 
@@ -180,6 +183,34 @@ func handleDone(event HerdrEvent) error {
 		if pane.Status == statusWorking && !pane.StartedAt.IsZero() {
 			duration = time.Since(pane.StartedAt)
 		}
+	}
+
+	return sendNotification(event, state, duration)
+}
+
+func handleIdle(event HerdrEvent) error {
+	state, err := loadState()
+	if err != nil {
+		return err
+	}
+
+	paneID := event.Data.PaneID
+
+	pane, exists := state.Panes[paneID]
+	if !exists {
+		return nil
+	}
+
+	// Treat idle as completion only when the pane was previously working.
+	// This avoids duplicate notifications for ordinary idle transitions.
+	if pane.Status != statusWorking {
+		return nil
+	}
+
+	duration := time.Duration(0)
+
+	if !pane.StartedAt.IsZero() {
+		duration = time.Since(pane.StartedAt)
 	}
 
 	return sendNotification(event, state, duration)
@@ -364,6 +395,7 @@ func getLastOpenCodeMessage(
 		directory,
 		sessionLimit,
 	)
+
 	if err != nil {
 		fmt.Fprintf(
 			os.Stderr,
@@ -435,7 +467,6 @@ func resolveOpenCodeSession(
 
 	/*
 		Do not use cmd.Output() here.
-
 		OpenCode can truncate large JSON output when stdout is
 		connected to a pipe. Write stdout directly to a regular
 		file and read it after the process exits.
@@ -473,6 +504,12 @@ func resolveOpenCodeSession(
 		"herdr-telegram: OpenCode session list returned %d bytes\n",
 		len(output),
 	)
+
+	if len(output) == 0 {
+		return selected, errors.New(
+			"opencode session list returned no sessions",
+		)
+	}
 
 	var sessions []OpenCodeSession
 
@@ -541,9 +578,9 @@ func exportLastAssistantMessage(
 	cmd.Dir = directory
 
 	/*
-			OpenCode export can produce more than 64 KiB.
+		OpenCode export can produce more than 64 KiB.
 
-			Using cmd.Output() may cause stdout to be truncated.
+		Using cmd.Output() may cause stdout to be truncated.
 		The output is therefore written directly to a regular file.
 	*/
 	output, stderrOutput, err := runCommandToTempFile(
@@ -629,6 +666,7 @@ func runCommandToTempFile(
 		"",
 		"herdr-opencode-output-*.json",
 	)
+
 	if err != nil {
 		return nil, "", fmt.Errorf(
 			"create temporary output file: %w",
@@ -661,6 +699,7 @@ func runCommandToTempFile(
 	}
 
 	output, err := os.ReadFile(tempPath)
+
 	if err != nil {
 		return nil, stderr.String(), fmt.Errorf(
 			"read temporary output file: %w",
@@ -751,7 +790,7 @@ func buildTelegramMessage(
 	var builder strings.Builder
 
 	switch event.Data.AgentStatus {
-	case statusDone:
+	case statusDone, statusIdle:
 		builder.WriteString(
 			"✅ <b>OpenCode finished</b>\n\n",
 		)
@@ -920,6 +959,7 @@ func sendTelegram(
 			form.Encode(),
 		),
 	)
+
 	if err != nil {
 		return fmt.Errorf(
 			"create Telegram request: %w",
@@ -937,6 +977,7 @@ func sendTelegram(
 	}
 
 	response, err := client.Do(request)
+
 	if err != nil {
 		return fmt.Errorf(
 			"send Telegram request: %w",
@@ -975,6 +1016,7 @@ func loadState() (
 	}
 
 	path, err := getStatePath()
+
 	if err != nil {
 		return state, err
 	}
@@ -1019,6 +1061,7 @@ func saveState(
 	state PersistentState,
 ) error {
 	path, err := getStatePath()
+
 	if err != nil {
 		return err
 	}
@@ -1028,6 +1071,7 @@ func saveState(
 		"",
 		"  ",
 	)
+
 	if err != nil {
 		return fmt.Errorf(
 			"encode state: %w",
