@@ -80,7 +80,15 @@ type OpenCodeMessage struct {
 }
 
 type OpenCodeMessageInfo struct {
-	Role string `json:"role"`
+	ID       string              `json:"id"`
+	ParentID string              `json:"parentID"`
+	Role     string              `json:"role"`
+	Time     OpenCodeMessageTime `json:"time"`
+}
+
+type OpenCodeMessageTime struct {
+	Created   int64 `json:"created"`
+	Completed int64 `json:"completed"`
 }
 
 type OpenCodePart struct {
@@ -91,6 +99,11 @@ type OpenCodePart struct {
 type OpenCodeExport struct {
 	Info     json.RawMessage   `json:"info"`
 	Messages []OpenCodeMessage `json:"messages"`
+}
+
+type OpenCodeResponse struct {
+	Message  string
+	Duration time.Duration
 }
 
 type PaneState struct {
@@ -177,15 +190,7 @@ func handleDone(event HerdrEvent) error {
 		}
 	}
 
-	duration := time.Duration(0)
-
-	if pane, exists := state.Panes[paneID]; exists {
-		if pane.Status == statusWorking && !pane.StartedAt.IsZero() {
-			duration = time.Since(pane.StartedAt)
-		}
-	}
-
-	return sendNotification(event, state, duration)
+	return sendNotification(event, state)
 }
 
 func handleIdle(event HerdrEvent) error {
@@ -202,18 +207,12 @@ func handleIdle(event HerdrEvent) error {
 	}
 
 	// Treat idle as completion only when the pane was previously working.
-	// This avoids duplicate notifications for ordinary idle transitions.
+	// This prevents duplicate notifications for ordinary idle transitions.
 	if pane.Status != statusWorking {
 		return nil
 	}
 
-	duration := time.Duration(0)
-
-	if !pane.StartedAt.IsZero() {
-		duration = time.Since(pane.StartedAt)
-	}
-
-	return sendNotification(event, state, duration)
+	return sendNotification(event, state)
 }
 
 func handleBlocked(event HerdrEvent) error {
@@ -230,21 +229,12 @@ func handleBlocked(event HerdrEvent) error {
 		}
 	}
 
-	duration := time.Duration(0)
-
-	if pane, exists := state.Panes[paneID]; exists {
-		if pane.Status == statusWorking && !pane.StartedAt.IsZero() {
-			duration = time.Since(pane.StartedAt)
-		}
-	}
-
-	return sendNotification(event, state, duration)
+	return sendNotification(event, state)
 }
 
 func sendNotification(
 	event HerdrEvent,
 	state PersistentState,
-	duration time.Duration,
 ) error {
 	config, err := loadConfig()
 	if err != nil {
@@ -253,20 +243,26 @@ func sendNotification(
 
 	herdrContext := readContext()
 
-	lastMessage := ""
+	var response OpenCodeResponse
 
-	if config.IncludeLastMessage {
-		lastMessage = getLastOpenCodeMessage(
-			herdrContext.FocusedPaneCWD,
-			config.SessionSearchLimit,
-		)
-	}
+	/*
+		OpenCode export is required for the latest response and for the
+		real response duration.
+
+		The duration is intentionally not derived from Herdr's working
+		state because Herdr may keep an agent in the working state for
+		much longer than the actual OpenCode response.
+	*/
+	response = getLastOpenCodeResponse(
+		herdrContext.FocusedPaneCWD,
+		config.SessionSearchLimit,
+	)
 
 	message := buildTelegramMessage(
 		event,
 		herdrContext,
-		duration,
-		lastMessage,
+		response.Duration,
+		response.Message,
 		config.MaxMessageLength,
 	)
 
@@ -379,16 +375,18 @@ func loadConfig() (Config, error) {
 	return config, nil
 }
 
-func getLastOpenCodeMessage(
+func getLastOpenCodeResponse(
 	directory string,
 	sessionLimit int,
-) string {
+) OpenCodeResponse {
+	var response OpenCodeResponse
+
 	if directory == "" {
 		fmt.Fprintln(
 			os.Stderr,
 			"herdr-telegram: pane directory is empty",
 		)
-		return ""
+		return response
 	}
 
 	session, err := resolveOpenCodeSession(
@@ -402,7 +400,7 @@ func getLastOpenCodeMessage(
 			"herdr-telegram: failed to resolve OpenCode session: %v\n",
 			err,
 		)
-		return ""
+		return response
 	}
 
 	fmt.Fprintf(
@@ -412,7 +410,7 @@ func getLastOpenCodeMessage(
 		session.Title,
 	)
 
-	return exportLastAssistantMessage(
+	return exportLastOpenCodeResponse(
 		session.ID,
 		directory,
 	)
@@ -420,6 +418,7 @@ func getLastOpenCodeMessage(
 
 func findOpenCode() (string, error) {
 	path, err := exec.LookPath("opencode")
+
 	if err != nil {
 		return "", errors.New(
 			"opencode executable not found in PATH",
@@ -467,6 +466,7 @@ func resolveOpenCodeSession(
 
 	/*
 		Do not use cmd.Output() here.
+
 		OpenCode can truncate large JSON output when stdout is
 		connected to a pipe. Write stdout directly to a regular
 		file and read it after the process exits.
@@ -544,22 +544,25 @@ func resolveOpenCodeSession(
 	return selected, nil
 }
 
-func exportLastAssistantMessage(
+func exportLastOpenCodeResponse(
 	sessionID string,
 	directory string,
-) string {
+) OpenCodeResponse {
+	var response OpenCodeResponse
+
 	if sessionID == "" {
-		return ""
+		return response
 	}
 
 	opencodePath, err := findOpenCode()
+
 	if err != nil {
 		fmt.Fprintf(
 			os.Stderr,
 			"herdr-telegram: %v\n",
 			err,
 		)
-		return ""
+		return response
 	}
 
 	ctx, cancel := context.WithTimeout(
@@ -594,7 +597,7 @@ func exportLastAssistantMessage(
 				os.Stderr,
 				"herdr-telegram: opencode export timed out",
 			)
-			return ""
+			return response
 		}
 
 		stderrText := strings.TrimSpace(stderrOutput)
@@ -614,7 +617,7 @@ func exportLastAssistantMessage(
 			)
 		}
 
-		return ""
+		return response
 	}
 
 	fmt.Fprintf(
@@ -628,7 +631,7 @@ func exportLastAssistantMessage(
 			os.Stderr,
 			"herdr-telegram: OpenCode export returned empty output",
 		)
-		return ""
+		return response
 	}
 
 	var exported OpenCodeExport
@@ -640,22 +643,145 @@ func exportLastAssistantMessage(
 			len(output),
 			err,
 		)
-		return ""
+		return response
 	}
 
-	message := findLastAssistantText(
+	return findLastOpenCodeResponse(
 		exported.Messages,
 	)
+}
 
-	if message == "" {
-		fmt.Fprintln(
-			os.Stderr,
-			"herdr-telegram: no assistant text found in OpenCode export",
-		)
-		return ""
+func findLastOpenCodeResponse(
+	messages []OpenCodeMessage,
+) OpenCodeResponse {
+	var response OpenCodeResponse
+
+	/*
+		Build an index by message ID so that the assistant's parentID
+		can be used to locate the corresponding user message.
+	*/
+	messageByID := make(
+		map[string]OpenCodeMessage,
+		len(messages),
+	)
+
+	for _, message := range messages {
+		if message.Info.ID == "" {
+			continue
+		}
+
+		messageByID[message.Info.ID] = message
 	}
 
-	return message
+	/*
+		Find the most recent assistant message containing actual text.
+		Walking backwards preserves the existing behaviour while
+		avoiding tool-only assistant messages.
+	*/
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i]
+
+		if message.Info.Role != "assistant" {
+			continue
+		}
+
+		text := extractAssistantText(
+			message.Parts,
+		)
+
+		if text == "" {
+			continue
+		}
+
+		response.Message = text
+		response.Duration = calculateResponseDuration(
+			message,
+			messageByID,
+		)
+
+		return response
+	}
+
+	fmt.Fprintln(
+		os.Stderr,
+		"herdr-telegram: no assistant text found in OpenCode export",
+	)
+
+	return response
+}
+
+func calculateResponseDuration(
+	assistant OpenCodeMessage,
+	messageByID map[string]OpenCodeMessage,
+) time.Duration {
+	assistantCreated := assistant.Info.Time.Created
+	assistantCompleted := assistant.Info.Time.Completed
+
+	if assistantCreated <= 0 || assistantCompleted <= 0 {
+		return 0
+	}
+
+	if assistantCompleted < assistantCreated {
+		return 0
+	}
+
+	/*
+		Prefer end-to-end duration:
+			user.created -> assistant.completed
+
+		The assistant's parentID identifies the user message that
+		triggered this response.
+	*/
+	if assistant.Info.ParentID != "" {
+		if parent, exists := messageByID[assistant.Info.ParentID]; exists {
+			userCreated := parent.Info.Time.Created
+
+			if userCreated > 0 && assistantCompleted >= userCreated {
+				return time.Duration(
+					assistantCompleted-userCreated,
+				) * time.Millisecond
+			}
+		}
+	}
+
+	/*
+		If the parent message cannot be resolved, fall back to the
+		actual assistant generation interval rather than reporting
+		an incorrect Herdr lifecycle duration.
+	*/
+	return time.Duration(
+		assistantCompleted-assistantCreated,
+	) * time.Millisecond
+}
+
+func extractAssistantText(
+	parts []OpenCodePart,
+) string {
+	var textParts []string
+
+	for _, part := range parts {
+		if part.Type != "text" {
+			continue
+		}
+
+		text := strings.TrimSpace(part.Text)
+
+		if text == "" {
+			continue
+		}
+
+		textParts = append(
+			textParts,
+			text,
+		)
+	}
+
+	return cleanMessage(
+		strings.Join(
+			textParts,
+			"\n",
+		),
+	)
 }
 
 func runCommandToTempFile(
@@ -708,58 +834,6 @@ func runCommandToTempFile(
 	}
 
 	return output, stderr.String(), nil
-}
-
-func findLastAssistantText(
-	messages []OpenCodeMessage,
-) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		message := messages[i]
-
-		if message.Info.Role != "assistant" {
-			continue
-		}
-
-		text := extractAssistantText(
-			message.Parts,
-		)
-
-		if text != "" {
-			return text
-		}
-	}
-
-	return ""
-}
-
-func extractAssistantText(
-	parts []OpenCodePart,
-) string {
-	var textParts []string
-
-	for _, part := range parts {
-		if part.Type != "text" {
-			continue
-		}
-
-		text := strings.TrimSpace(part.Text)
-
-		if text == "" {
-			continue
-		}
-
-		textParts = append(
-			textParts,
-			text,
-		)
-	}
-
-	return cleanMessage(
-		strings.Join(
-			textParts,
-			"\n",
-		),
-	)
 }
 
 func buildTelegramMessage(

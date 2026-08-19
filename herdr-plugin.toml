@@ -1,6 +1,6 @@
 id = "gpando.telegram-notifier"
 name = "Telegram Notifier"
-version = "0.2.2"
+version = "0.2.3"
 description = "Send Herdr OpenCode agent status changes to Telegram"
 min_herdr_version = "0.8.0"
 platforms = ["linux", "macos"]
