@@ -105,13 +105,14 @@ chmod 600 "$(herdr plugin config-dir gpando.telegram-notifier)/telegram.json"
 | `include_last_message` | Include the latest OpenCode assistant response |                 `true` |
 | `max_message_length`   | Maximum response length                        |                 `1800` |
 | `session_search_limit` | Number of OpenCode sessions inspected          |                  `100` |
+| `mqtt_enabled`         | Enable MQTT status publishing                  |                 `false` |
 | `mqtt_host`            | MQTT broker host                               |             `localhost` |
 | `mqtt_port`            | MQTT broker port                               |                 `1883` |
 | `mqtt_topic`           | MQTT agent status topic                        |     `herdr/agent/status` |
 
 ## MQTT status publishing
 
-Besides Telegram notifications, the plugin publishes every OpenCode agent status to an MQTT broker using the `mosquitto_pub` CLI. No MQTT client library is linked, so the plugin keeps zero Go dependencies.
+MQTT status publishing is **disabled by default**. The plugin only publishes agent statuses when `mqtt_enabled` is set to `true` in `telegram.json`. When enabled, the plugin publishes every OpenCode agent status to an MQTT broker using the `mosquitto_pub` CLI. No MQTT client library is linked, so the plugin keeps zero Go dependencies.
 
 ### Published data
 
@@ -124,7 +125,7 @@ The companion Raspberry Pi app `herdr-sense` subscribes to this topic and lights
 
 ### Configuration
 
-The broker connection is configured in `telegram.json` using `mqtt_host`, `mqtt_port` and `mqtt_topic`. See the configuration options table above for the defaults.
+The broker connection is configured in `telegram.json` using `mqtt_host`, `mqtt_port` and `mqtt_topic`. Publishing must be enabled by setting `mqtt_enabled` to `true`. See the configuration options table above for the defaults.
 
 ### Broker installation
 
@@ -179,7 +180,7 @@ The repository contains a platform-independent Herdr manifest:
 ```toml
 id = "gpando.telegram-notifier"
 name = "Telegram Notifier"
-version = "0.1.0"
+version = "0.3.2"
 description = "Send Herdr OpenCode agent status changes to Telegram"
 min_herdr_version = "0.8.0"
 platforms = ["linux", "macos"]

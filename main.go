@@ -46,6 +46,7 @@ type Config struct {
 	IncludeLastMessage bool   `json:"include_last_message"`
 	MaxMessageLength   int    `json:"max_message_length"`
 	SessionSearchLimit int    `json:"session_search_limit"`
+	MqttEnabled        bool   `json:"mqtt_enabled"`
 	MqttHost           string `json:"mqtt_host"`
 	MqttPort           int    `json:"mqtt_port"`
 	MqttTopic          string `json:"mqtt_topic"`
@@ -425,6 +426,12 @@ func publishAgentStatus(status string) error {
 	config, err := loadConfig()
 	if err != nil {
 		return err
+	}
+
+	// MQTT publishing is opt-in: a missing mqtt_enabled key keeps
+	// it disabled by default.
+	if !config.MqttEnabled {
+		return nil
 	}
 
 	mosquittoPath, err := exec.LookPath("mosquitto_pub")
