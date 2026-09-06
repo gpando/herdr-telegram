@@ -128,7 +128,7 @@ The broker connection is configured in `telegram.json` using `mqtt_host`, `mqtt_
 
 ### Broker installation
 
-The mosquitto broker is expected to run on the same host as the plugin:
+The mosquitto broker is expected to run on the same host as the plugin. If `mosquitto_pub` is not on the PATH of GUI-launched apps, the plugin falls back to well-known absolute paths (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`):
 
 ```bash
 # macOS

@@ -430,11 +430,15 @@ func publishAgentStatus(status string) error {
 	mosquittoPath, err := exec.LookPath("mosquitto_pub")
 
 	if err != nil {
-		fmt.Fprintln(
-			os.Stderr,
-			"herdr-telegram: mosquitto_pub not found in PATH, skipping MQTT publish",
-		)
-		return nil
+		mosquittoPath = fallbackMosquittoPath()
+
+		if mosquittoPath == "" {
+			fmt.Fprintln(
+				os.Stderr,
+				"herdr-telegram: mosquitto_pub not found in PATH, skipping MQTT publish",
+			)
+			return nil
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(
@@ -493,6 +497,41 @@ func publishAgentStatus(status string) error {
 	}
 
 	return nil
+}
+
+/*
+	fallbackMosquittoPath scans well-known absolute locations for
+
+the mosquitto_pub binary. GUI-launched apps on macOS get a
+minimal PATH that typically misses /opt/homebrew/bin, so
+relying on exec.LookPath alone breaks publishing when Herdr
+is started from Finder, Dock, or Spotlight. Absolute fallbacks
+keep the publish working for all Herdr launch styles (GUI,
+terminal, WSL/Linux).
+*/
+func fallbackMosquittoPath() string {
+	// Ordered by likelihood: Apple Silicon Homebrew, Intel
+	// Mac / manual installs, Linux system packages.
+	candidates := []string{
+		"/opt/homebrew/bin/mosquitto_pub",
+		"/usr/local/bin/mosquitto_pub",
+		"/usr/bin/mosquitto_pub",
+	}
+
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			continue
+		}
+
+		if info.IsDir() || info.Mode()&0o111 == 0 {
+			continue
+		}
+
+		return candidate
+	}
+
+	return ""
 }
 
 func getLastOpenCodeResponse(
