@@ -30,8 +30,14 @@ const (
 	defaultMaxMessageLength = 1800
 	defaultSessionLimit     = 100
 
+	defaultMqttHost      = "localhost"
+	defaultMqttPort      = 1883
+	defaultMqttTopic     = "herdr/agent/status"
+	maxMqttStderrSnippet = 256
+
 	commandTimeout  = 10 * time.Second
 	telegramTimeout = 10 * time.Second
+	mqttTimeout     = 3 * time.Second
 )
 
 type Config struct {
@@ -40,6 +46,9 @@ type Config struct {
 	IncludeLastMessage bool   `json:"include_last_message"`
 	MaxMessageLength   int    `json:"max_message_length"`
 	SessionSearchLimit int    `json:"session_search_limit"`
+	MqttHost           string `json:"mqtt_host"`
+	MqttPort           int    `json:"mqtt_port"`
+	MqttTopic          string `json:"mqtt_topic"`
 }
 
 type HerdrEvent struct {
@@ -134,6 +143,24 @@ func run() error {
 
 	if event.Data.Agent != agentOpenCode {
 		return nil
+	}
+
+	/*
+		Publish the agent status to MQTT before dispatching, for
+		every status and without deduplication: repeating a status
+		is harmless and keeps the retained value current.
+
+		MQTT publishing is best effort. A failure is logged to
+		stderr and must never block the Telegram notification.
+		The publish is synchronous because mqttTimeout bounds the
+		worst case, so no goroutine is needed.
+	*/
+	if err := publishAgentStatus(event.Data.AgentStatus); err != nil {
+		fmt.Fprintf(
+			os.Stderr,
+			"herdr-telegram: MQTT publish failed: %v\n",
+			err,
+		)
 	}
 
 	switch event.Data.AgentStatus {
@@ -372,7 +399,100 @@ func loadConfig() (Config, error) {
 		config.SessionSearchLimit = defaultSessionLimit
 	}
 
+	if config.MqttHost == "" {
+		config.MqttHost = defaultMqttHost
+	}
+
+	if config.MqttPort <= 0 {
+		config.MqttPort = defaultMqttPort
+	}
+
+	if config.MqttTopic == "" {
+		config.MqttTopic = defaultMqttTopic
+	}
+
 	return config, nil
+}
+
+func publishAgentStatus(status string) error {
+	/*
+		The agent status is published by shelling out to the
+		mosquitto_pub CLI instead of linking an MQTT client
+		library. This keeps go.mod free of dependencies, which is
+		reasonable because the broker is expected to run on the
+		same host as this plugin.
+	*/
+	config, err := loadConfig()
+	if err != nil {
+		return err
+	}
+
+	mosquittoPath, err := exec.LookPath("mosquitto_pub")
+
+	if err != nil {
+		fmt.Fprintln(
+			os.Stderr,
+			"herdr-telegram: mosquitto_pub not found in PATH, skipping MQTT publish",
+		)
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		mqttTimeout,
+	)
+	defer cancel()
+
+	/*
+		-r sets the RETAIN flag so that subscribers receive the
+		last status immediately on (re)connect.
+
+		QoS defaults to 0: fire and forget is intentional because
+		the next status event corrects a missed publish.
+	*/
+	cmd := exec.CommandContext(
+		ctx,
+		mosquittoPath,
+		"-h", config.MqttHost,
+		"-p", fmt.Sprintf("%d", config.MqttPort),
+		"-t", config.MqttTopic,
+		"-r",
+		"-m", status,
+	)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return errors.New(
+				"mosquitto_pub timed out",
+			)
+		}
+
+		stderrText := strings.TrimSpace(stderr.String())
+
+		if runes := []rune(stderrText); len(runes) > maxMqttStderrSnippet {
+			stderrText = string(
+				runes[:maxMqttStderrSnippet],
+			) + "…"
+		}
+
+		if stderrText != "" {
+			return fmt.Errorf(
+				"mqtt publish failed: %w: %s",
+				err,
+				stderrText,
+			)
+		}
+
+		return fmt.Errorf(
+			"mqtt publish failed: %w",
+			err,
+		)
+	}
+
+	return nil
 }
 
 func getLastOpenCodeResponse(

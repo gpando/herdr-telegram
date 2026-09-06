@@ -98,13 +98,71 @@ chmod 600 "$(herdr plugin config-dir gpando.telegram-notifier)/telegram.json"
 
 ### Configuration options
 
-| Option                 | Description                                    |  Default |
-| ---------------------- | ---------------------------------------------- | -------: |
-| `telegram_token`       | Telegram Bot API token                         | required |
-| `telegram_chat_id`     | Destination Telegram chat ID                   | required |
-| `include_last_message` | Include the latest OpenCode assistant response |   `true` |
-| `max_message_length`   | Maximum response length                        |   `1800` |
-| `session_search_limit` | Number of OpenCode sessions inspected          |    `100` |
+| Option                 | Description                                    |                 Default |
+| ---------------------- | ---------------------------------------------- | ----------------------: |
+| `telegram_token`       | Telegram Bot API token                         |                required |
+| `telegram_chat_id`     | Destination Telegram chat ID                   |                required |
+| `include_last_message` | Include the latest OpenCode assistant response |                 `true` |
+| `max_message_length`   | Maximum response length                        |                 `1800` |
+| `session_search_limit` | Number of OpenCode sessions inspected          |                  `100` |
+| `mqtt_host`            | MQTT broker host                               |             `localhost` |
+| `mqtt_port`            | MQTT broker port                               |                 `1883` |
+| `mqtt_topic`           | MQTT agent status topic                        |     `herdr/agent/status` |
+
+## MQTT status publishing
+
+Besides Telegram notifications, the plugin publishes every OpenCode agent status to an MQTT broker using the `mosquitto_pub` CLI. No MQTT client library is linked, so the plugin keeps zero Go dependencies.
+
+### Published data
+
+- Topic: `herdr/agent/status`
+- Payload: plain text, one of `working`, `done`, `idle` or `blocked`
+- Retained: yes, subscribers receive the last status immediately on (re)connect
+- QoS: 0 (fire and forget)
+
+The companion Raspberry Pi app `herdr-sense` subscribes to this topic and lights the Sense HAT accordingly.
+
+### Configuration
+
+The broker connection is configured in `telegram.json` using `mqtt_host`, `mqtt_port` and `mqtt_topic`. See the configuration options table above for the defaults.
+
+### Broker installation
+
+The mosquitto broker is expected to run on the same host as the plugin:
+
+```bash
+# macOS
+brew install mosquitto
+brew services start mosquitto
+# Config file is created at /opt/homebrew/etc/mosquitto/mosquitto.conf
+```
+
+```bash
+# Debian/Ubuntu (requires systemd enabled in WSL for auto-start on boot)
+apt install mosquitto
+systemctl is-enabled mosquitto
+```
+
+### mosquitto 2.x LAN access
+
+Since version 2.x, mosquitto only listens on `localhost` by default. This is enough when the subscriber runs on the same machine.
+
+To let the Raspberry Pi running `herdr-sense` connect over the LAN, add the following to `mosquitto.conf`:
+
+```text
+listener 1883
+allow_anonymous true
+```
+
+This configuration trusts every device on the LAN, so only use it on a private network.
+
+### Failure semantics
+
+MQTT publishing is best effort:
+
+- The publish runs synchronously with a 3 second timeout before the Telegram notification is sent.
+- If `mosquitto_pub` is not installed, publishing is skipped and a diagnostic is written to stderr.
+- MQTT errors are logged to stderr and never block the Telegram notification.
 
 ## Telegram Bot
 
